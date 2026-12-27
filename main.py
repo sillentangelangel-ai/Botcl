@@ -3,6 +3,8 @@ import json
 import os
 import random
 from threading import Thread
+import arabic_reshaper
+from bidi.algorithm import get_display
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -10,19 +12,10 @@ from flask import Flask
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import requests
 
-# ==========================================================
-# ⚙️ إعدادات الشكل والإيموجيات المخصصة (بدّلها بأكواد إيموجيات سيرفرك)
-# ==========================================================
-WATERMARK_TEXT = "S O L O G A M E S"  # النص اللي يظهر أسفل الكروت
-EMOJI_SPARK = "✨"  # بدّلها بكود إيموجي الشرارات من سيرفرك مثل: "<:spark:123456789>"
-EMOJI_COIN = (
-    "🪙"  # بدّلها بكود إيموجي العملة من سيرفرك مثل: "<:coin:123456789>"
-)
-EMOJI_CROWN = (
-    "👑"  # بدّلها بكود إيموجي التاج للتوب مثل: "<:crown:123456789>"
-)
+WATERMARK_TEXT = "S O L O G A M E S"
+EMOJI_SPARK = "✨"
+EMOJI_COIN = "🪙"
 
-# --- 1. خادم ويب مصغر لإبقاء البوت شغال 24/7 ---
 app = Flask(__name__)
 
 
@@ -36,7 +29,6 @@ def run_web():
   app.run(host="0.0.0.0", port=port)
 
 
-# --- 2. حفظ النقاط ---
 POINTS_FILE = "points.json"
 
 
@@ -66,7 +58,16 @@ def add_point(guild_id, user_id, amount=1):
   return data[gid][uid]
 
 
-# --- 3. بيانات الألعاب (أسرع + أعلام) ---
+def ar(text: str) -> str:
+  if not text:
+    return ""
+  has_arabic = any("\u0600" <= ch <= "\u06FF" for ch in text)
+  if not has_arabic:
+    return text
+  reshaped = arabic_reshaper.reshape(text)
+  return get_display(reshaped)
+
+
 FAST_WORDS = [
     "شريط لاصق",
     "ship",
@@ -88,18 +89,8 @@ FAST_WORDS = [
     "نافذة",
     "ستارة",
     "سجادة",
-    "ثلاجة",
-    "غسالة",
-    "مكيف",
-    "تلفاز",
-    "جوال",
-    "لابتوب",
-    "ماوس",
-    "شاشة",
-    "كاميرا",
-    "ميكروفون",
-    "دراجة",
     "سيارة",
+    "كاميرا",
     "طائرة",
     "سفينة",
     "قطار",
@@ -109,15 +100,10 @@ FAST_WORDS = [
     "شمس",
     "سحابة",
     "مطر",
-    "برق",
-    "رعد",
-    "ثلج",
     "جبل",
     "نهر",
     "بحر",
     "صحراء",
-    "غابة",
-    "جزيرة",
 ]
 
 FLAGS_DATA = [
@@ -157,21 +143,38 @@ FLAGS_DATA = [
     ("tr", ["تركيا"]),
     ("ru", ["روسيا"]),
     ("in", ["الهند", "هند"]),
-    ("mx", ["المكسيك", "مكسيك"]),
-    ("se", ["السويد", "سويد"]),
-    ("ch", ["سويسرا"]),
-    ("pt", ["البرتغال", "برتغال"]),
 ]
 
-# --- 4. دوال رسم كروت الألعاب (نفس ستايل الصور) ---
-FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+]
 
 
 def get_font(size):
+  for path in FONT_CANDIDATES:
+    if os.path.exists(path):
+      try:
+        return ImageFont.truetype(path, size)
+      except Exception:
+        pass
+  return ImageFont.load_default()
+
+
+def fetch_avatar(user_or_member, size):
   try:
-    return ImageFont.truetype(FONT_PATH, size)
+    url = user_or_member.display_avatar.replace(size=256).url
+    resp = requests.get(url, timeout=5)
+    avatar = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+    avatar = avatar.resize((size, size), Image.Resampling.LANCZOS)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, size, size], fill=255)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(avatar, (0, 0), mask)
+    return out
   except Exception:
-    return ImageFont.load_default()
+    return None
 
 
 def create_fast_card(word):
@@ -179,28 +182,25 @@ def create_fast_card(word):
   img = Image.new("RGBA", (W, H), (22, 22, 25, 255))
   draw = ImageDraw.Draw(img)
 
-  # الإطار البرتقالي الدائري
-  box_margin_x, box_top, box_bottom = 35, 35, 115
   draw.rounded_rectangle(
-      [box_margin_x, box_top, W - box_margin_x, box_bottom],
+      [35, 35, W - 35, 115],
       radius=18,
       fill=(30, 30, 34, 255),
       outline=(217, 119, 45, 255),
       width=3,
   )
 
-  # الكلمة في المنتصف
+  text_ar = ar(word)
   font_word = get_font(34)
-  bbox = draw.textbbox((0, 0), word, font=font_word)
+  bbox = draw.textbbox((0, 0), text_ar, font=font_word)
   tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
   draw.text(
-      ((W - tw) / 2, box_top + (box_bottom - box_top - th) / 2 - 4),
-      word,
+      ((W - tw) / 2, 35 + (80 - th) / 2 - 4),
+      text_ar,
       fill=(255, 255, 255, 255),
       font=font_word,
   )
 
-  # التوقيع السفلي S O L O G A M E S
   font_wm = get_font(15)
   wbbox = draw.textbbox((0, 0), WATERMARK_TEXT, font=font_wm)
   ww = wbbox[2] - wbbox[0]
@@ -222,7 +222,6 @@ def create_flag_card(country_code):
   img = Image.new("RGBA", (W, H), (22, 22, 25, 255))
   draw = ImageDraw.Draw(img)
 
-  # تحميل صورة العلم
   flag_w, flag_h = 260, 165
   fx, fy = (W - flag_w) // 2, 55
   try:
@@ -233,8 +232,6 @@ def create_flag_card(country_code):
         .convert("RGBA")
         .resize((flag_w, flag_h))
     )
-
-    # قص حواف العلم بشكل دائري
     mask = Image.new("L", (flag_w, flag_h), 0)
     ImageDraw.Draw(mask).rounded_rectangle(
         [0, 0, flag_w, flag_h], radius=16, fill=255
@@ -245,7 +242,6 @@ def create_flag_card(country_code):
         [fx, fy, fx + flag_w, fy + flag_h], radius=16, fill=(60, 60, 65, 255)
     )
 
-  # إطار برتقالي حول العلم
   draw.rounded_rectangle(
       [fx - 3, fy - 3, fx + flag_w + 3, fy + flag_h + 3],
       radius=18,
@@ -253,7 +249,6 @@ def create_flag_card(country_code):
       width=3,
   )
 
-  # التوقيع السفلي
   font_wm = get_font(16)
   wbbox = draw.textbbox((0, 0), WATERMARK_TEXT, font=font_wm)
   ww = wbbox[2] - wbbox[0]
@@ -270,31 +265,35 @@ def create_flag_card(country_code):
   return buf
 
 
-def create_top_card(guild, guild_points):
-  W, H = 720, 480
+async def create_top_card(guild, guild_points):
+  W, H = 760, 500
   img = Image.new("RGBA", (W, H), (22, 22, 25, 255))
   draw = ImageDraw.Draw(img)
 
-  # إطار خارجي
   draw.rounded_rectangle(
       [12, 12, W - 12, H - 12],
       radius=22,
       fill=(26, 26, 30, 255),
-      outline=(160, 95, 45, 255),
+      outline=(217, 119, 45, 255),
       width=2,
   )
 
-  # شارة "التوب العام"
+  # شارة التوب العام
+  badge_txt = ar("التوب العام")
+  font_badge = get_font(18)
   draw.rounded_rectangle(
-      [35, 30, 175, 65],
+      [30, 28, 185, 66],
       radius=16,
       fill=(38, 35, 32, 255),
       outline=(217, 119, 45, 255),
       width=2,
   )
-  font_title = get_font(17)
+  bb = draw.textbbox((0, 0), badge_txt, font=font_badge)
   draw.text(
-      (56, 38), "التوب العام", fill=(245, 220, 190, 255), font=font_title
+      (30 + (155 - (bb[2] - bb[0])) / 2, 35),
+      badge_txt,
+      fill=(245, 220, 190, 255),
+      font=font_badge,
   )
 
   sorted_users = sorted(guild_points.items(), key=lambda x: x[1], reverse=True)[
@@ -303,60 +302,96 @@ def create_top_card(guild, guild_points):
   font_name = get_font(18)
   font_pts = get_font(16)
 
-  # المراكز الثلاثة الأولى (دوائر)
-  podium_coords = [
-      (360, 95, 42, (255, 200, 60, 255)),  # المركز 1
-      (215, 145, 36, (217, 119, 45, 255)),  # المركز 2
-      (505, 155, 36, (180, 120, 80, 255)),  # المركز 3
+  podium = [
+      (380, 120, 48, (255, 205, 65, 255)),  # #1
+      (185, 165, 40, (217, 119, 45, 255)),  # #2
+      (575, 165, 40, (175, 125, 85, 255)),  # #3
   ]
 
   for idx in range(min(3, len(sorted_users))):
     uid_str, pts = sorted_users[idx]
-    cx, cy, rad, ring_col = podium_coords[idx]
+    cx, cy, rad, ring_col = podium[idx]
+
     member = guild.get_member(int(uid_str))
-    name = member.display_name[:12] if member else f"User {uid_str[:4]}"
+    if not member:
+      try:
+        member = await guild.fetch_member(int(uid_str))
+      except Exception:
+        member = None
+
+    name_raw = member.display_name if member else f"User {uid_str[-4:]}"
+    name_txt = ar(name_raw[:14])
+    pts_txt = ar(f"{pts} نقطة")
 
     draw.ellipse(
-        [cx - rad - 3, cy - rad - 3, cx + rad + 3, cy + rad + 3],
+        [cx - rad - 4, cy - rad - 4, cx + rad + 4, cy + rad + 4],
         outline=ring_col,
-        width=3,
+        width=4,
     )
-    draw.ellipse(
-        [cx - rad, cy - rad, cx + rad, cy + rad], fill=(55, 55, 62, 255)
+    avatar = fetch_avatar(member, rad * 2) if member else None
+    if avatar:
+      img.paste(avatar, (cx - rad, cy - rad), avatar)
+    else:
+      draw.ellipse(
+          [cx - rad, cy - rad, cx + rad, cy + rad], fill=(55, 55, 62, 255)
+      )
+
+    # شارة المركز فوق الدائرة
+    draw.rounded_rectangle(
+        [cx - 18, cy - rad - 16, cx + 18, cy - rad + 6],
+        radius=8,
+        fill=ring_col,
+    )
+    draw.text(
+        (cx - 11, cy - rad - 15),
+        f"#{idx+1}",
+        fill=(20, 20, 20, 255),
+        font=get_font(13),
     )
 
-    # رقم المركز
-    draw.text((cx - 6, cy - 10), f"#{idx+1}", fill=ring_col, font=font_name)
-    # الاسم والنقاط بجانب الدائرة
+    nb = draw.textbbox((0, 0), name_txt, font=font_name)
     draw.text(
-        (cx + rad + 12, cy - 15), name, fill=(255, 255, 255, 255), font=font_name
+        (cx - (nb[2] - nb[0]) / 2, cy + rad + 10),
+        name_txt,
+        fill=(255, 255, 255, 255),
+        font=font_name,
     )
+
+    pb = draw.textbbox((0, 0), pts_txt, font=font_pts)
     draw.text(
-        (cx + rad + 12, cy + 8),
-        f"{pts} نقطة",
-        fill=(235, 180, 80, 255),
+        (cx - (pb[2] - pb[0]) / 2, cy + rad + 34),
+        pts_txt,
+        fill=(235, 185, 85, 255),
         font=font_pts,
     )
 
-  # المراكز من 4 إلى 8 (صفوف)
-  start_y = 230
+  # الصفوف 4 إلى 8
+  start_y = 275
   for idx in range(3, len(sorted_users)):
     uid_str, pts = sorted_users[idx]
     member = guild.get_member(int(uid_str))
-    name = member.display_name[:18] if member else f"User {uid_str[:4]}"
-    y = start_y + (idx - 3) * 44
+    name_raw = member.display_name if member else f"User {uid_str[-4:]}"
+    name_txt = ar(name_raw[:20])
+    y = start_y + (idx - 3) * 42
 
     draw.rounded_rectangle(
-        [95, y, W - 95, y + 36], radius=10, fill=(34, 34, 38, 255)
+        [70, y, W - 70, y + 35], radius=10, fill=(34, 34, 38, 255)
     )
     draw.text(
-        (115, y + 8), f"{idx+1}", fill=(180, 180, 185, 255), font=font_pts
+        (92, y + 8), f"#{idx+1}", fill=(217, 119, 45, 255), font=font_pts
     )
-    draw.text((155, y + 8), name, fill=(255, 255, 255, 255), font=font_pts)
+
+    avatar = fetch_avatar(member, 26) if member else None
+    if avatar:
+      img.paste(avatar, (135, y + 4), avatar)
+
+    draw.text((172, y + 7), name_txt, fill=(255, 255, 255, 255), font=font_pts)
+    pts_txt = ar(f"{pts} نقطة")
+    pb = draw.textbbox((0, 0), pts_txt, font=font_pts)
     draw.text(
-        (W - 180, y + 8),
-        f"{pts} pts",
-        fill=(235, 180, 80, 255),
+        (W - 95 - (pb[2] - pb[0]), y + 7),
+        pts_txt,
+        fill=(235, 185, 85, 255),
         font=font_pts,
     )
 
@@ -366,7 +401,6 @@ def create_top_card(guild, guild_points):
   return buf
 
 
-# زر عرض النقاط بعد الفوز (نفس الزر الرمادي في الصورة)
 class ScoreBadgeView(discord.ui.View):
 
   def __init__(self, new_total):
@@ -380,7 +414,6 @@ class ScoreBadgeView(discord.ui.View):
     self.add_item(btn)
 
 
-# --- 5. قسم الألوان (كما هو بدون تغيير) ---
 COLORS = [
     ("1", "#141414"),
     ("2", "#525252"),
@@ -546,14 +579,13 @@ class MainColorView(discord.ui.View):
       await interaction.followup.send("ما عندك أي لون حالياً.", ephemeral=True)
 
 
-# --- 6. تشغيل البوت والأوامر ---
 class MainBot(commands.Bot):
 
   def __init__(self):
     intents = discord.Intents.default()
     intents.guilds = True
     intents.members = True
-    intents.message_content = True  # مهم لقراءة كلمات الألعاب (اسرع / اعلام / توب)
+    intents.message_content = True
     super().__init__(command_prefix="!", intents=intents)
     self.active_games = set()
 
@@ -596,7 +628,6 @@ async def setup_colors(
   )
 
 
-# --- 7. أوامر الألعاب النصية المباشرة في الشات ---
 @bot.event
 async def on_message(message: discord.Message):
   if message.author.bot or not message.guild:
@@ -605,7 +636,6 @@ async def on_message(message: discord.Message):
   content = message.content.strip()
   cid = message.channel.id
 
-  # لعبة: أسرع
   if content in ["اسرع", "أسرع"]:
     if cid in bot.active_games:
       return
@@ -634,7 +664,6 @@ async def on_message(message: discord.Message):
     finally:
       bot.active_games.discard(cid)
 
-  # لعبة: أعلام
   elif content in ["اعلام", "أعلام"]:
     if cid in bot.active_games:
       return
@@ -665,13 +694,12 @@ async def on_message(message: discord.Message):
     finally:
       bot.active_games.discard(cid)
 
-  # أمر: توب
   elif content == "توب":
     data = load_points().get(str(message.guild.id), {})
     if not data:
       await message.channel.send("لا يوجد نقاط مسجلة حتى الآن!")
       return
-    card = create_top_card(message.guild, data)
+    card = await create_top_card(message.guild, data)
     await message.channel.send(file=discord.File(card, filename="top.png"))
 
   await bot.process_commands(message)
