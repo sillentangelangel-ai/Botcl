@@ -4,3 +4,4 @@ Flask==3.0.3
 requests==2.32.3
 arabic-reshaper==3.0.0
 python-bidi==0.4.2
+numpy==1.26.4
