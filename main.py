@@ -882,3 +882,4 @@ COLORS = [
     ("21", "#FEF08A"),
     ("22", "#FDBA74"),
     ("
+bot.run(TOKEN)
