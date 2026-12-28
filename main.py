@@ -1409,4 +1409,4 @@ async def ban_cmd(ctx: commands.Context, target_or_reason: Optional[str] = None,
 
 
 @bot.command(name="طرد")
-async def kick_cmd(ctx: commands.Context, target_or
+async def kick_cmd(ctx: commands.Context, target_or_reason: Optional[str] = None, *, reason: Optional[str] = None):
