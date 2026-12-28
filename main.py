@@ -1,10 +1,13 @@
 import asyncio
+from datetime import datetime, timezone
 import io
 import json
 import math
 import os
 import random
 from threading import Thread
+from typing import Optional
+
 import arabic_reshaper
 from bidi.algorithm import get_display
 import discord
@@ -17,19 +20,73 @@ import requests
 WATERMARK_TEXT = "S O L O G A M E S"
 EMOJI_SPARK = "<:sparkler:1587019252555317340>"
 EMOJI_COIN = "<:Coin:1587019370494693518>"
+PREFIX = "-"
 
 app = Flask(__name__)
 
 
 @app.route("/")
 def home():
-    return "Botcl (Colors & SoloGames) is Online!"
+    return "Botcl (Colors, SoloGames & System) is Online!"
 
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)
 
+
+# ---------------- System Config ----------------
+
+CONFIG_FILE = "config.json"
+
+DEFAULT_CONFIG = {
+    "logs": {
+        "messages": None,
+        "bans": None,
+        "kicks": None,
+        "channels": None,
+        "roles": None,
+    },
+    "staff_roles": {
+        "lock": [],
+        "unlock": [],
+        "ban": [],
+        "kick": [],
+        "role": [],
+    },
+    "auto_replies": {},
+}
+
+
+def load_config() -> dict:
+    if not os.path.exists(CONFIG_FILE):
+        save_config(DEFAULT_CONFIG)
+        return json.loads(json.dumps(DEFAULT_CONFIG))
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    for k, v in DEFAULT_CONFIG.items():
+        if k not in data or not isinstance(data[k], type(v)):
+            data[k] = json.loads(json.dumps(v))
+        elif isinstance(v, dict):
+            for sk, sv in v.items():
+                data[k].setdefault(sk, json.loads(json.dumps(sv)) if isinstance(sv, (dict, list)) else sv)
+    return data
+
+
+def save_config(data: dict) -> None:
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+config = load_config()
+
+
+# ---------------- Points Storage ----------------
 
 POINTS_FILE = "points.json"
 
@@ -77,6 +134,8 @@ def add_point(guild_id, user_id, amount=1, category="solo"):
     save_points(data)
     return rec["solo"] + rec["group"] + rec["shop"], rec
 
+
+# ---------------- Arabic & Image Helpers ----------------
 
 def ar(text):
     if not text:
@@ -261,34 +320,16 @@ def create_card(title_text, body_text, accent=(217, 119, 45), clean_fast=False):
         ft = get_font(54)
         tb = draw.textbbox((0, 0), t_ar, font=ft)
         tx = (W - (tb[2] - tb[0])) / 2
-        _draw_outlined_text(
-            draw,
-            (tx, 34),
-            t_ar,
-            font=ft,
-            fill=(255, 255, 255, 255),
-            outline=(18, 18, 22, 235),
-            width=4,
-        )
+        _draw_outlined_text(draw, (tx, 34), t_ar, font=ft, fill=(255, 255, 255, 255), outline=(18, 18, 22, 235), width=4)
 
         pill_x1, pill_y1, pill_x2, pill_y2 = 155, 132, W - 155, 238
         glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         gdraw = ImageDraw.Draw(glow)
-        gdraw.rounded_rectangle(
-            [pill_x1 - 4, pill_y2 - 22, pill_x2 + 4, pill_y2 + 12],
-            radius=28,
-            fill=(accent[0], accent[1], accent[2], 145),
-        )
+        gdraw.rounded_rectangle([pill_x1 - 4, pill_y2 - 22, pill_x2 + 4, pill_y2 + 12], radius=28, fill=(accent[0], accent[1], accent[2], 145))
         img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(radius=14)))
         draw = ImageDraw.Draw(img)
 
-        draw.rounded_rectangle(
-            [pill_x1, pill_y1, pill_x2, pill_y2],
-            radius=24,
-            fill=(16, 16, 19, 255),
-            outline=(accent[0], accent[1], accent[2], 255),
-            width=3,
-        )
+        draw.rounded_rectangle([pill_x1, pill_y1, pill_x2, pill_y2], radius=24, fill=(16, 16, 19, 255), outline=(accent[0], accent[1], accent[2], 255), width=3)
 
         b_ar = ar(body_text)
         fb = get_font(40)
@@ -300,15 +341,7 @@ def create_card(title_text, body_text, accent=(217, 119, 45), clean_fast=False):
         fw = get_font(18)
         wb = draw.textbbox((0, 0), WATERMARK_TEXT, font=fw)
         wm_x = (W - (wb[2] - wb[0])) / 2
-        _draw_outlined_text(
-            draw,
-            (wm_x, 272),
-            WATERMARK_TEXT,
-            font=fw,
-            fill=(235, 235, 240, 255),
-            outline=(18, 18, 22, 210),
-            width=2,
-        )
+        _draw_outlined_text(draw, (wm_x, 272), WATERMARK_TEXT, font=fw, fill=(235, 235, 240, 255), outline=(18, 18, 22, 210), width=2)
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         buf.seek(0)
@@ -317,13 +350,7 @@ def create_card(title_text, body_text, accent=(217, 119, 45), clean_fast=False):
     W, H = 680, 210
     img = Image.new("RGBA", (W, H), (22, 22, 25, 255))
     draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle(
-        [32, 28, W - 32, 142],
-        radius=18,
-        fill=(30, 30, 34, 255),
-        outline=(accent[0], accent[1], accent[2], 255),
-        width=3,
-    )
+    draw.rounded_rectangle([32, 28, W - 32, 142], radius=18, fill=(30, 30, 34, 255), outline=(accent[0], accent[1], accent[2], 255), width=3)
     t_ar = ar(title_text)
     b_ar = ar(body_text)
     ft = get_font(18)
@@ -355,12 +382,7 @@ def create_flag_card(country_code):
         img.paste(flag_img, (fx, fy), mask)
     except Exception:
         draw.rounded_rectangle([fx, fy, fx + flag_w, fy + flag_h], radius=16, fill=(60, 60, 65, 255))
-    draw.rounded_rectangle(
-        [fx - 3, fy - 3, fx + flag_w + 3, fy + flag_h + 3],
-        radius=18,
-        outline=(217, 119, 45, 255),
-        width=3,
-    )
+    draw.rounded_rectangle([fx - 3, fy - 3, fx + flag_w + 3, fy + flag_h + 3], radius=18, outline=(217, 119, 45, 255), width=3)
     fw = get_font(16)
     wb = draw.textbbox((0, 0), WATERMARK_TEXT, font=fw)
     draw.text(((W - (wb[2] - wb[0])) / 2, 245), WATERMARK_TEXT, fill=(210, 210, 215, 255), font=fw)
@@ -550,6 +572,8 @@ def create_wheel_image(players, angle_deg, title="روليت"):
     buf.seek(0)
     return buf
 
+
+# ---------------- Games Views & Colors ----------------
 
 class ScoreBadgeView(discord.ui.View):
     def __init__(self, new_total, delta=1):
@@ -819,10 +843,7 @@ class XOView(discord.ui.View):
                 await interaction.response.edit_message(content=txt, view=self)
             else:
                 self.turn = 1 - self.turn
-                await interaction.response.edit_message(
-                    content=f"الدور على {self.players[self.turn].mention}",
-                    view=self,
-                )
+                await interaction.response.edit_message(content=f"الدور على {self.players[self.turn].mention}", view=self)
         return cb
 
 
@@ -860,10 +881,7 @@ class XOInviteView(discord.ui.View):
             for c in self.children:
                 c.disabled = True
             try:
-                await self.message.edit(
-                    content="⛔ انتهى وقت الدعوة (60 ثانية) ولم يقبل الخصم — تم الإلغاء.",
-                    view=self,
-                )
+                await self.message.edit(content="⛔ انتهى وقت الدعوة (60 ثانية) ولم يقبل الخصم — تم الإلغاء.", view=self)
             except Exception:
                 pass
 
@@ -955,6 +973,8 @@ class MainColorView(discord.ui.View):
             await interaction.followup.send("لا يوجد لون حالياً.", ephemeral=True)
 
 
+# ---------------- Bot Setup ----------------
+
 class MainBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -962,21 +982,279 @@ class MainBot(commands.Bot):
         intents.members = True
         intents.presences = True
         intents.message_content = True
-        super().__init__(command_prefix="!", intents=intents)
+        intents.moderation = True
+        super().__init__(command_prefix=PREFIX, intents=intents, help_command=None)
         self.active_games = set()
 
     async def setup_hook(self):
         self.add_view(MainColorView())
-        await self.tree.sync()
+        try:
+            synced = await self.tree.sync()
+            print(f"Synced {len(synced)} slash commands.")
+        except Exception as e:
+            print(f"Sync error: {e}")
 
 
 bot = MainBot()
 
 
+# ---------------- System Helpers ----------------
+
+def has_staff_permission(member: discord.Member, action: str) -> bool:
+    if member.guild_permissions.administrator:
+        return True
+    allowed_ids = set(config["staff_roles"].get(action, []))
+    if not allowed_ids:
+        return False
+    return any(r.id in allowed_ids for r in member.roles)
+
+
+async def mark_ok(message: discord.Message) -> None:
+    try:
+        await message.add_reaction("✅")
+    except discord.HTTPException:
+        pass
+
+
+async def mark_fail(message: discord.Message) -> None:
+    try:
+        await message.add_reaction("❌")
+    except discord.HTTPException:
+        pass
+
+
+async def send_log(guild: discord.Guild, log_type: str, embed: discord.Embed) -> None:
+    channel_id = config["logs"].get(log_type)
+    if not channel_id:
+        return
+    channel = guild.get_channel(channel_id)
+    if isinstance(channel, discord.TextChannel):
+        embed.timestamp = datetime.now(timezone.utc)
+        try:
+            await channel.send(embed=embed)
+        except discord.HTTPException:
+            pass
+
+
+async def resolve_member(ctx: commands.Context, raw: Optional[str]) -> Optional[discord.Member]:
+    if ctx.message.reference and ctx.message.reference.message_id:
+        try:
+            ref_msg = ctx.message.reference.resolved
+            if not isinstance(ref_msg, discord.Message):
+                ref_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+            if isinstance(ref_msg.author, discord.Member):
+                return ref_msg.author
+        except discord.HTTPException:
+            pass
+
+    if not raw:
+        return None
+
+    converter = commands.MemberConverter()
+    try:
+        return await converter.convert(ctx, raw)
+    except commands.BadArgument:
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if digits:
+            return ctx.guild.get_member(int(digits))
+        return None
+
+
+async def resolve_user_id(ctx: commands.Context, raw: Optional[str]) -> Optional[int]:
+    member = await resolve_member(ctx, raw)
+    if member:
+        return member.id
+    if raw:
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if digits:
+            return int(digits)
+    return None
+
+
+# ---------------- Events & Logging ----------------
+
 @bot.event
 async def on_ready():
     print(f"Logged in as {bot.user}")
 
+
+@bot.event
+async def on_message_delete(message: discord.Message):
+    if not message.guild or message.author.bot:
+        return
+    embed = discord.Embed(
+        title="🗑️ حذف رسالة",
+        color=discord.Color.orange(),
+        description=message.content[:1500] if message.content else "*بدون نص (قد تحتوي على مرفقات)*",
+    )
+    embed.add_field(name="الكاتب", value=f"{message.author.mention} (`{message.author.id}`)", inline=True)
+    embed.add_field(name="الروم", value=message.channel.mention, inline=True)
+    await send_log(message.guild, "messages", embed)
+
+
+@bot.event
+async def on_member_ban(guild: discord.Guild, user: discord.User):
+    reason = "غير محدد"
+    moderator = "غير معروف"
+    try:
+        async for entry in guild.audit_logs(limit=1, action=discord.AuditLogAction.ban):
+            if entry.target and entry.target.id == user.id:
+                moderator = f"{entry.user.mention} (`{entry.user.id}`)" if entry.user else "غير معروف"
+                reason = entry.reason or reason
+                break
+    except discord.Forbidden:
+        pass
+
+    embed = discord.Embed(title="🔨 حظر عضو (Ban)", color=discord.Color.red())
+    embed.add_field(name="العضو", value=f"{user} (`{user.id}`)", inline=False)
+    embed.add_field(name="بواسطة", value=moderator, inline=True)
+    embed.add_field(name="السبب", value=reason, inline=True)
+    await send_log(guild, "bans", embed)
+
+
+@bot.event
+async def on_member_remove(member: discord.Member):
+    guild = member.guild
+    try:
+        async for entry in guild.audit_logs(limit=3, action=discord.AuditLogAction.kick):
+            if entry.target and entry.target.id == member.id:
+                delta = (datetime.now(timezone.utc) - entry.created_at).total_seconds()
+                if delta < 10:
+                    mod = f"{entry.user.mention} (`{entry.user.id}`)" if entry.user else "غير معروف"
+                    embed = discord.Embed(title="👢 طرد عضو (Kick)", color=discord.Color.dark_orange())
+                    embed.add_field(name="العضو", value=f"{member} (`{member.id}`)", inline=False)
+                    embed.add_field(name="بواسطة", value=mod, inline=True)
+                    embed.add_field(name="السبب", value=entry.reason or "غير محدد", inline=True)
+                    await send_log(guild, "kicks", embed)
+                break
+    except discord.Forbidden:
+        pass
+
+
+@bot.event
+async def on_guild_channel_create(channel: discord.abc.GuildChannel):
+    embed = discord.Embed(title="📁 إنشاء روم", color=discord.Color.green())
+    embed.add_field(name="الاسم", value=f"{channel.mention} (`{channel.id}`)", inline=True)
+    embed.add_field(name="النوع", value=str(channel.type), inline=True)
+    await send_log(channel.guild, "channels", embed)
+
+
+@bot.event
+async def on_guild_channel_delete(channel: discord.abc.GuildChannel):
+    embed = discord.Embed(title="🗑️ حذف روم", color=discord.Color.dark_red())
+    embed.add_field(name="الاسم", value=f"`{channel.name}` (`{channel.id}`)", inline=True)
+    embed.add_field(name="النوع", value=str(channel.type), inline=True)
+    await send_log(channel.guild, "channels", embed)
+
+
+@bot.event
+async def on_guild_role_create(role: discord.Role):
+    embed = discord.Embed(title="🏷️ إنشاء رتبة", color=discord.Color.teal())
+    embed.add_field(name="الرتبة", value=f"{role.mention} (`{role.id}`)", inline=True)
+    await send_log(role.guild, "roles", embed)
+
+
+@bot.event
+async def on_guild_role_delete(role: discord.Role):
+    embed = discord.Embed(title="❌ حذف رتبة", color=discord.Color.dark_grey())
+    embed.add_field(name="الاسم", value=f"`{role.name}` (`{role.id}`)", inline=True)
+    await send_log(role.guild, "roles", embed)
+
+
+# ---------------- Prefix Moderation Commands ----------------
+
+@bot.command(name="قفل")
+async def lock_cmd(ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
+    if not has_staff_permission(ctx.author, "lock"):
+        return await mark_fail(ctx.message)
+    target = channel or ctx.channel
+    overwrite = target.overwrites_for(ctx.guild.default_role)
+    overwrite.send_messages = False
+    try:
+        await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Locked by {ctx.author}")
+        await mark_ok(ctx.message)
+    except discord.Forbidden:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="افتح")
+async def unlock_cmd(ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
+    if not has_staff_permission(ctx.author, "unlock"):
+        return await mark_fail(ctx.message)
+    target = channel or ctx.channel
+    overwrite = target.overwrites_for(ctx.guild.default_role)
+    overwrite.send_messages = None
+    try:
+        await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Unlocked by {ctx.author}")
+        await mark_ok(ctx.message)
+    except discord.Forbidden:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="لف")
+async def ban_cmd(ctx: commands.Context, target_or_reason: Optional[str] = None, *, reason: Optional[str] = None):
+    if not has_staff_permission(ctx.author, "ban"):
+        return await mark_fail(ctx.message)
+
+    is_reply = bool(ctx.message.reference and ctx.message.reference.message_id)
+    user_id = await resolve_user_id(ctx, None if is_reply else target_or_reason)
+
+    if is_reply:
+        final_reason = " ".join(p for p in [target_or_reason, reason] if p) or f"Banned by {ctx.author}"
+    else:
+        final_reason = reason or f"Banned by {ctx.author}"
+
+    if not user_id:
+        return await mark_fail(ctx.message)
+
+    member = ctx.guild.get_member(user_id)
+    if member and member.top_role >= ctx.guild.me.top_role:
+        return await mark_fail(ctx.message)
+
+    try:
+        await ctx.guild.ban(discord.Object(id=user_id), reason=final_reason[:500], delete_message_days=7)
+        await mark_ok(ctx.message)
+    except discord.HTTPException:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="طرد")
+async def kick_cmd(ctx: commands.Context, target_or_reason: Optional[str] = None, *, reason: Optional[str] = None):
+    if not has_staff_permission(ctx.author, "kick"):
+        return await mark_fail(ctx.message)
+
+    member = await resolve_member(ctx, target_or_reason)
+    if not member or member.top_role >= ctx.guild.me.top_role:
+        return await mark_fail(ctx.message)
+
+    final_reason = reason or f"Kicked by {ctx.author}"
+    try:
+        await member.kick(reason=final_reason[:500])
+        await mark_ok(ctx.message)
+    except discord.HTTPException:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="رول")
+async def role_cmd(ctx: commands.Context, member_arg: Optional[str] = None, role: Optional[discord.Role] = None):
+    if not has_staff_permission(ctx.author, "role"):
+        return await mark_fail(ctx.message)
+
+    member = await resolve_member(ctx, member_arg)
+    if not member or not role or role >= ctx.guild.me.top_role:
+        return await mark_fail(ctx.message)
+
+    try:
+        if role in member.roles:
+            await member.remove_roles(role, reason=f"Role toggled by {ctx.author}")
+        else:
+            await member.add_roles(role, reason=f"Role toggled by {ctx.author}")
+        await mark_ok(ctx.message)
+    except discord.HTTPException:
+        await mark_fail(ctx.message)
+
+
+# ---------------- Slash Commands ----------------
 
 @bot.tree.command(name="setup_colors", description="إنشاء رتب الألوان الـ 30 وإرسال اللوحة")
 @app_commands.checks.has_permissions(manage_roles=True)
@@ -1018,10 +1296,92 @@ async def play_cmd(interaction: discord.Interaction, game: app_commands.Choice[s
     asyncio.create_task(view.countdown_loop())
 
 
+@bot.tree.command(name="log-all", description="تحديد روم واحد لكل اللوقات دفعة واحدة")
+@app_commands.default_permissions(administrator=True)
+async def log_all(interaction: discord.Interaction, channel: discord.TextChannel):
+    for key in config["logs"]:
+        config["logs"][key] = channel.id
+    save_config(config)
+    await interaction.response.send_message(f"✅ تم تعيين {channel.mention} لجميع اللوقات.", ephemeral=True)
+
+
+@bot.tree.command(name="log-set", description="تحديد روم لوق معين")
+@app_commands.choices(
+    log_type=[
+        app_commands.Choice(name="الرسائل المحذوفة", value="messages"),
+        app_commands.Choice(name="الباندات", value="bans"),
+        app_commands.Choice(name="الطرد", value="kicks"),
+        app_commands.Choice(name="الرومات", value="channels"),
+        app_commands.Choice(name="الرتب", value="roles"),
+    ]
+)
+@app_commands.default_permissions(administrator=True)
+async def log_set(interaction: discord.Interaction, log_type: app_commands.Choice[str], channel: discord.TextChannel):
+    config["logs"][log_type.value] = channel.id
+    save_config(config)
+    await interaction.response.send_message(f"✅ تم تعيين لوق **{log_type.name}** إلى {channel.mention}.", ephemeral=True)
+
+
+@bot.tree.command(name="staff-role", description="إضافة أو إزالة رتبة إدارية لأمر معين")
+@app_commands.choices(
+    action=[
+        app_commands.Choice(name="قفل", value="lock"),
+        app_commands.Choice(name="افتح", value="unlock"),
+        app_commands.Choice(name="لف (باند)", value="ban"),
+        app_commands.Choice(name="طرد", value="kick"),
+        app_commands.Choice(name="رول", value="role"),
+    ]
+)
+@app_commands.default_permissions(administrator=True)
+async def staff_role(interaction: discord.Interaction, action: app_commands.Choice[str], role: discord.Role):
+    roles_list = config["staff_roles"][action.value]
+    if role.id in roles_list:
+        roles_list.remove(role.id)
+        status = "تمت إزالة"
+    else:
+        roles_list.append(role.id)
+        status = "تمت إضافة"
+    save_config(config)
+    await interaction.response.send_message(f"✅ {status} {role.mention} لأمر **-{action.name}**.", ephemeral=True)
+
+
+@bot.tree.command(name="auto-add", description="إضافة رد تلقائي")
+@app_commands.default_permissions(manage_guild=True)
+async def auto_add(interaction: discord.Interaction, trigger: str, reply: str):
+    config["auto_replies"][trigger.strip().lower()] = reply
+    save_config(config)
+    await interaction.response.send_message(f"✅ تم حفظ الرد التلقائي للكلمة: `{trigger.strip()}`", ephemeral=True)
+
+
+@bot.tree.command(name="auto-remove", description="حذف رد تلقائي")
+@app_commands.default_permissions(manage_guild=True)
+async def auto_remove(interaction: discord.Interaction, trigger: str):
+    key = trigger.strip().lower()
+    if key in config["auto_replies"]:
+        del config["auto_replies"][key]
+        save_config(config)
+        await interaction.response.send_message(f"✅ تم حذف الرد التلقائي: `{trigger}`", ephemeral=True)
+    else:
+        await interaction.response.send_message("❌ الكلمة غير موجودة.", ephemeral=True)
+
+
+@bot.tree.command(name="auto-list", description="عرض جميع الردود التلقائية")
+async def auto_list(interaction: discord.Interaction):
+    items = config["auto_replies"]
+    if not items:
+        return await interaction.response.send_message("لا توجد ردود تلقائية حالياً.", ephemeral=True)
+    lines = [f"• `{k}` ← {v}" for k, v in list(items.items())[:25]]
+    embed = discord.Embed(title="🤖 الردود التلقائية", description="\n".join(lines), color=discord.Color.blurple())
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+# ---------------- Unified on_message ----------------
+
 @bot.event
 async def on_message(message: discord.Message):
     if message.author.bot or not message.guild:
         return
+
     content = message.content.strip()
     cid = message.channel.id
 
@@ -1050,67 +1410,36 @@ async def on_message(message: discord.Message):
         finally:
             bot.active_games.discard(cid)
 
+    if content.startswith(PREFIX):
+        await bot.process_commands(message)
+        return
+
     if content in ["اسرع", "أسرع"]:
         w = random.choice(FAST_WORDS)
-        await start_text_round(
-            discord.File(create_card("اسرع", w, clean_fast=True), "fast.png"),
-            [w],
-            reveal=f"الكلمة: **{w}**",
-        )
+        await start_text_round(discord.File(create_card("اسرع", w, clean_fast=True), "fast.png"), [w], reveal=f"الكلمة: **{w}**")
     elif content in ["اعلام", "أعلام", "خمن الدولة", "خمن الدوله"]:
         code, ans = random.choice(FLAGS_DATA)
-        await start_text_round(
-            discord.File(create_flag_card(code), "flag.png"),
-            ans,
-            reveal=f"الدولة: **{ans[0]}**",
-            header="## خمن الدولة",
-        )
+        await start_text_round(discord.File(create_flag_card(code), "flag.png"), ans, reveal=f"الدولة: **{ans[0]}**", header="## خمن الدولة")
     elif content == "فكك":
         single_words = [x for x in FAST_WORDS if " " not in x]
         w = random.choice(single_words)
-        await start_text_round(
-            discord.File(create_card("فكك", " ".join(list(w))), "split.png"),
-            [w],
-            reveal=f"الكلمة: **{w}**",
-            header="## فكك",
-        )
+        await start_text_round(discord.File(create_card("فكك", " ".join(list(w))), "split.png"), [w], reveal=f"الكلمة: **{w}**", header="## فكك")
     elif content == "ترتيب":
         digits = random.sample(range(1, 10), 5)
         target = "".join(map(str, sorted(digits)))
-        await start_text_round(
-            discord.File(create_card("ترتيب", " ".join(map(str, digits))), "sort.png"),
-            [target, " ".join(map(str, sorted(digits)))],
-            reveal=f"الترتيب: **{target}**",
-            header="## ترتيب",
-        )
+        await start_text_round(discord.File(create_card("ترتيب", " ".join(map(str, digits))), "sort.png"), [target, " ".join(map(str, sorted(digits)))], reveal=f"الترتيب: **{target}**", header="## ترتيب")
     elif content == "حرف":
         candidates = [x for x in FAST_WORDS if " " not in x and len(x) >= 4]
         w = random.choice(candidates)
         pos = random.randint(1, len(w) - 2)
         masked = w[:pos] + "[_]" + w[pos + 1:]
-        await start_text_round(
-            discord.File(create_card("حرف", masked), "letter.png"),
-            [w[pos], w],
-            reveal=f"الحرف: **{w[pos]}** ({w})",
-            header="## حرف",
-        )
+        await start_text_round(discord.File(create_card("حرف", masked), "letter.png"), [w[pos], w], reveal=f"الحرف: **{w[pos]}** ({w})", header="## حرف")
     elif content == "ايموجي":
         em = random.choice(EMOJI_POOL)
-        await start_text_round(
-            discord.File(create_card("ايموجي", em), "emoji.png"),
-            [em],
-            reveal=f"الإيموجي: {em}",
-            header="## ايموجي",
-        )
+        await start_text_round(discord.File(create_card("ايموجي", em), "emoji.png"), [em], reveal=f"الإيموجي: {em}", header="## ايموجي")
     elif content in ["خمن", "خمّن"]:
         word, hint = random.choice(GUESS_POOL)
-        await start_text_round(
-            discord.File(create_card("تلميح", hint), "guess.png"),
-            [word],
-            timeout=25.0,
-            reveal=f"الكلمة: **{word}**",
-            header="## خمن",
-        )
+        await start_text_round(discord.File(create_card("تلميح", hint), "guess.png"), [word], timeout=25.0, reveal=f"الكلمة: **{word}**", header="## خمن")
     elif content in ["نقاطي", "نقاط"]:
         records = get_guild_records(message.guild.id)
         card = await create_points_card(message.author, records)
@@ -1122,11 +1451,18 @@ async def on_message(message: discord.Message):
             return
         card = await create_top_card(message.guild, records)
         await message.channel.send(file=discord.File(card, filename="top.png"))
-
-    await bot.process_commands(message)
+    else:
+        reply = config["auto_replies"].get(content.lower())
+        if reply:
+            try:
+                await message.reply(reply, mention_author=False)
+            except discord.HTTPException:
+                pass
 
 
 if __name__ == "__main__":
     Thread(target=run_web).start()
-    TOKEN = os.environ.get("BOT_TOKEN")
-    bot.run(TOKEN)
+    token = os.environ.get("BOT_TOKEN") or os.environ.get("DISCORD_TOKEN")
+    if not token:
+        raise RuntimeError("Missing BOT_TOKEN or DISCORD_TOKEN environment variable.")
+    bot.run(token)
