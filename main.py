@@ -6,6 +6,7 @@ import math
 import os
 import random
 import re
+import sys
 from threading import Thread
 from typing import Optional
 
@@ -35,7 +36,7 @@ def home():
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=port, use_reloader=False)
 
 
 # ---------------- System Config & Jail Storage ----------------
@@ -936,3 +937,118 @@ def generate_palette_image():
         cx, cy = 65 + (idx % 10) * 85, 65 + (idx // 10) * 100
         rgb = hex_to_rgb(hc)
         gdraw.ellipse([cx - 33, cy - 33, cx + 33, cy + 33], fill=(rgb[0], rgb[1], rgb[2], 180))
+    base = Image.alpha_composite(base, glow.filter(ImageFilter.GaussianBlur(radius=9)))
+    draw = ImageDraw.Draw(base)
+    font = get_font(20)
+    for idx, (num, hc) in enumerate(COLORS):
+        cx, cy = 65 + (idx % 10) * 85, 65 + (idx // 10) * 100
+        rgb = hex_to_rgb(hc)
+        draw.ellipse([cx - 27, cy - 27, cx + 27, cy + 27], fill=rgb)
+        brightness = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000
+        fg = (20, 20, 20) if brightness > 145 else (255, 255, 255)
+        bb = draw.textbbox((0, 0), num, font=font)
+        draw.text((cx - (bb[2] - bb[0]) / 2, cy - (bb[3] - bb[1]) / 2 - 2), num, fill=fg, font=font)
+    buf = io.BytesIO()
+    base.convert("RGB").save(buf, format="PNG")
+    buf.seek(0)
+    return buf
+
+
+class ColorSelect(discord.ui.Select):
+    def __init__(self, s, e):
+        opts = [discord.SelectOption(label=f"لون رقم {n}", value=f"Color {n}") for n, _ in COLORS[s - 1:e]]
+        super().__init__(placeholder=f"اختر ({s} - {e})...", options=opts)
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        role = discord.utils.get(interaction.guild.roles, name=self.values[0])
+        if not role:
+            await interaction.followup.send("شغّل `/setup_colors` أولاً.", ephemeral=True)
+            return
+        names = {f"Color {n}" for n, _ in COLORS}
+        old = [r for r in interaction.user.roles if r.name in names]
+        if old:
+            await interaction.user.remove_roles(*old)
+        await interaction.user.add_roles(role)
+        await interaction.followup.send(f"تم تغيير لونك إلى **{self.values[0]}**.", ephemeral=True)
+
+
+class PickerView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=60)
+        self.add_item(ColorSelect(1, 15))
+        self.add_item(ColorSelect(16, 30))
+
+
+class MainColorView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="اختر", style=discord.ButtonStyle.secondary, custom_id="choose_color_btn")
+    async def choose_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message("اختر رقم اللون:", view=PickerView(), ephemeral=True)
+
+    @discord.ui.button(label="حذف", style=discord.ButtonStyle.secondary, custom_id="remove_color_btn")
+    async def remove_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        names = {f"Color {n}" for n, _ in COLORS}
+        old = [r for r in interaction.user.roles if r.name in names]
+        if old:
+            await interaction.user.remove_roles(*old)
+            await interaction.followup.send("تم حذف لونك.", ephemeral=True)
+        else:
+            await interaction.followup.send("لا يوجد لون حالياً.", ephemeral=True)
+
+
+# ---------------- Bot Setup ----------------
+
+class MainBot(commands.Bot):
+    def __init__(self):
+        intents = discord.Intents.default()
+        intents.guilds = True
+        intents.members = True
+        intents.presences = True
+        intents.message_content = True
+        intents.moderation = True
+        super().__init__(command_prefix=PREFIX, intents=intents, help_command=None)
+        self.active_games = set()
+        self.jail_tasks = {}
+
+    async def setup_hook(self):
+        self.add_view(MainColorView())
+        try:
+            synced = await self.tree.sync()
+            print(f"Synced {len(synced)} slash commands.")
+        except Exception as e:
+            print(f"Sync error: {e}")
+
+
+bot = MainBot()
+
+
+# ---------------- System Helpers ----------------
+
+def has_staff_permission(member: discord.Member, action: str) -> bool:
+    if member.guild_permissions.administrator:
+        return True
+    allowed_ids = set(config["staff_roles"].get(action, []))
+    if not allowed_ids:
+        return False
+    return any(r.id in allowed_ids for r in member.roles)
+
+
+async def mark_ok(message: discord.Message) -> None:
+    try:
+        await message.add_reaction("✅")
+    except discord.HTTPException:
+        pass
+
+
+async def mark_fail(message: discord.Message) -> None:
+    try:
+        await message.add_reaction("❌")
+    except discord.HTTPException:
+        pass
+
+
+async def send_log(guild: discord.Guild, log_type: str, embed: discord.Embed) -> None
