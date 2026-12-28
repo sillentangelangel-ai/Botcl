@@ -20,8 +20,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import requests
 
 WATERMARK_TEXT = "S O L O G A M E S"
-EMOJI_SPARK = "<:sparkler:1587019252555317340>"
-EMOJI_COIN = "<:Coin:1587019370494693518>"
+EMOJI_SPARK = "✨"
+EMOJI_COIN = "🪙"
 PREFIX = "-"
 JAIL_ROLE_NAME = "سجين"
 MAX_DISCORD_TIMEOUT_DAYS = 28
@@ -1051,4 +1051,362 @@ async def mark_fail(message: discord.Message) -> None:
         pass
 
 
-async def send_log(guild: discord.Guild, log_type: str, embed: discord.Embed) -> None
+async def send_log(guild: discord.Guild, log_type: str, embed: discord.Embed) -> None:
+    channel_id = config["logs"].get(log_type)
+    if not channel_id:
+        return
+    channel = guild.get_channel(channel_id)
+    if isinstance(channel, discord.TextChannel):
+        embed.timestamp = datetime.now(timezone.utc)
+        try:
+            await channel.send(embed=embed)
+        except discord.HTTPException:
+            pass
+
+
+def parse_duration(raw: Optional[str]) -> tuple[Optional[timedelta], str]:
+    if not raw:
+        return None, "نهائي"
+    txt = raw.strip().lower()
+    if txt in {"perm", "permanent", "forever", "نهائي", "مؤبد", "0"}:
+        return None, "نهائي"
+    m = re.fullmatch(r"(\d+)\s*([smhdw]|ث|ثانية|د|دقيقة|س|ساعة|ي|يوم|أسبوع)?", txt)
+    if not m:
+        return None, "نهائي"
+    val = int(m.group(1))
+    unit = m.group(2) or "m"
+    if val <= 0:
+        return None, "نهائي"
+    if unit in {"s", "ث", "ثانية"}:
+        td = timedelta(seconds=val)
+        label = f"{val} ثانية"
+    elif unit in {"d", "ي", "يوم"}:
+        td = timedelta(days=val)
+        label = f"{val} يوم"
+    elif unit in {"w", "أسبوع"}:
+        td = timedelta(weeks=val)
+        label = f"{val} أسبوع"
+    elif unit in {"h", "س", "ساعة"}:
+        td = timedelta(hours=val)
+        label = f"{val} ساعة"
+    else:
+        td = timedelta(minutes=val)
+        label = f"{val} دقيقة"
+    return td, label
+
+
+async def resolve_member(ctx: commands.Context, raw: Optional[str]) -> Optional[discord.Member]:
+    if ctx.message.reference and ctx.message.reference.message_id:
+        try:
+            ref_msg = ctx.message.reference.resolved
+            if not isinstance(ref_msg, discord.Message):
+                ref_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+            if isinstance(ref_msg.author, discord.Member):
+                return ref_msg.author
+        except discord.HTTPException:
+            pass
+
+    if not raw:
+        return None
+
+    converter = commands.MemberConverter()
+    try:
+        return await converter.convert(ctx, raw)
+    except commands.BadArgument:
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if digits:
+            return ctx.guild.get_member(int(digits))
+        return None
+
+
+async def resolve_user_id(ctx: commands.Context, raw: Optional[str]) -> Optional[int]:
+    member = await resolve_member(ctx, raw)
+    if member:
+        return member.id
+    if raw:
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if digits:
+            return int(digits)
+    return None
+
+
+async def get_or_create_jail_role(guild: discord.Guild) -> Optional[discord.Role]:
+    role = discord.utils.get(guild.roles, name=JAIL_ROLE_NAME)
+    if role:
+        return role
+    try:
+        role = await guild.create_role(name=JAIL_ROLE_NAME, reason="Auto-created jail role")
+        return role
+    except discord.Forbidden:
+        return None
+
+
+async def unjail_member(
+    guild: discord.Guild,
+    user_id: int,
+    moderator_text: str = "انتهاء المدة / النظام",
+    reason: str = "Unjailed",
+) -> bool:
+    gid, uid = str(guild.id), str(user_id)
+    key = (guild.id, user_id)
+    task = bot.jail_tasks.pop(key, None)
+    if task and not task.done():
+        task.cancel()
+
+    member = guild.get_member(user_id)
+    jail_role = discord.utils.get(guild.roles, name=JAIL_ROLE_NAME)
+    saved_ids = prison_data.get(gid, {}).pop(uid, [])
+    save_prison(prison_data)
+
+    if not member:
+        return False
+
+    restore_roles = [
+        guild.get_role(rid)
+        for rid in saved_ids
+        if guild.get_role(rid) and guild.get_role(rid) < guild.me.top_role and not guild.get_role(rid).managed
+    ]
+    try:
+        if jail_role and jail_role in member.roles:
+            await member.remove_roles(jail_role, reason=reason)
+        if restore_roles:
+            await member.add_roles(*restore_roles, reason=reason)
+    except discord.HTTPException:
+        return False
+
+    embed = discord.Embed(title="🔓 فك سجن (Unjail)", color=discord.Color.green())
+    embed.add_field(name="العضو", value=f"{member.mention} (`{member.id}`)", inline=False)
+    embed.add_field(name="بواسطة", value=moderator_text, inline=True)
+    embed.add_field(name="السبب", value=reason, inline=True)
+    await send_log(guild, "jails", embed)
+    return True
+
+
+async def schedule_unjail(guild_id: int, user_id: int, delay: timedelta) -> None:
+    key = (guild_id, user_id)
+    old = bot.jail_tasks.pop(key, None)
+    if old and not old.done():
+        old.cancel()
+
+    async def _runner():
+        try:
+            await asyncio.sleep(delay.total_seconds())
+            guild = bot.get_guild(guild_id)
+            if guild:
+                await unjail_member(
+                    guild,
+                    user_id,
+                    moderator_text="انتهاء مدة السجن تلقائياً",
+                    reason="Jail duration expired",
+                )
+        except asyncio.CancelledError:
+            pass
+
+    bot.jail_tasks[key] = asyncio.create_task(_runner())
+
+
+# ---------------- Events & Logging ----------------
+
+@bot.event
+async def on_ready():
+    print(f"Logged in as {bot.user}")
+
+
+@bot.event
+async def on_message_delete(message: discord.Message):
+    if not message.guild or message.author.bot:
+        return
+    embed = discord.Embed(
+        title="🗑️ حذف رسالة",
+        color=discord.Color.orange(),
+        description=message.content[:1500] if message.content else "*بدون نص (قد تحتوي على مرفقات)*",
+    )
+    embed.add_field(name="الكاتب", value=f"{message.author.mention} (`{message.author.id}`)", inline=True)
+    embed.add_field(name="الروم", value=message.channel.mention, inline=True)
+    await send_log(message.guild, "messages", embed)
+
+
+@bot.event
+async def on_message_edit(before: discord.Message, after: discord.Message):
+    if not before.guild or before.author.bot or before.content == after.content:
+        return
+    embed = discord.Embed(title="✏️ تعديل رسالة", color=discord.Color.blurple())
+    embed.add_field(name="الكاتب", value=f"{before.author.mention} (`{before.author.id}`)", inline=False)
+    embed.add_field(name="قبل", value=(before.content or "*فارغ*")[:1000], inline=False)
+    embed.add_field(name="بعد", value=(after.content or "*فارغ*")[:1000], inline=False)
+    embed.add_field(name="الروم", value=before.channel.mention, inline=True)
+    await send_log(before.guild, "messages", embed)
+
+
+@bot.event
+async def on_member_ban(guild: discord.Guild, user: discord.User):
+    reason = "غير محدد"
+    moderator = "غير معروف"
+    try:
+        async for entry in guild.audit_logs(limit=1, action=discord.AuditLogAction.ban):
+            if entry.target and entry.target.id == user.id:
+                moderator = f"{entry.user.mention} (`{entry.user.id}`)" if entry.user else "غير معروف"
+                reason = entry.reason or reason
+                break
+    except discord.Forbidden:
+        pass
+
+    embed = discord.Embed(title="🔨 حظر عضو (Ban)", color=discord.Color.red())
+    embed.add_field(name="العضو", value=f"{user} (`{user.id}`)", inline=False)
+    embed.add_field(name="بواسطة", value=moderator, inline=True)
+    embed.add_field(name="السبب", value=reason, inline=True)
+    await send_log(guild, "bans", embed)
+
+
+@bot.event
+async def on_member_unban(guild: discord.Guild, user: discord.User):
+    embed = discord.Embed(title="🕊️ فك حظر (Unban)", color=discord.Color.green())
+    embed.add_field(name="العضو", value=f"{user} (`{user.id}`)", inline=False)
+    await send_log(guild, "bans", embed)
+
+
+@bot.event
+async def on_member_join(member: discord.Member):
+    embed = discord.Embed(title="📥 دخول عضو", color=discord.Color.green())
+    embed.add_field(name="العضو", value=f"{member.mention} (`{member.id}`)", inline=False)
+    await send_log(member.guild, "members", embed)
+
+
+@bot.event
+async def on_member_remove(member: discord.Member):
+    guild = member.guild
+    kicked = False
+    try:
+        async for entry in guild.audit_logs(limit=3, action=discord.AuditLogAction.kick):
+            if entry.target and entry.target.id == member.id:
+                delta = (datetime.now(timezone.utc) - entry.created_at).total_seconds()
+                if delta < 10:
+                    kicked = True
+                    mod = f"{entry.user.mention} (`{entry.user.id}`)" if entry.user else "غير معروف"
+                    embed = discord.Embed(title="👢 طرد عضو (Kick)", color=discord.Color.dark_orange())
+                    embed.add_field(name="العضو", value=f"{member} (`{member.id}`)", inline=False)
+                    embed.add_field(name="بواسطة", value=mod, inline=True)
+                    embed.add_field(name="السبب", value=entry.reason or "غير محدد", inline=True)
+                    await send_log(guild, "kicks", embed)
+                break
+    except discord.Forbidden:
+        pass
+
+    if not kicked:
+        embed = discord.Embed(title="📤 خروج عضو", color=discord.Color.light_grey())
+        embed.add_field(name="العضو", value=f"{member} (`{member.id}`)", inline=False)
+        await send_log(guild, "members", embed)
+
+
+@bot.event
+async def on_member_update(before: discord.Member, after: discord.Member):
+    guild = after.guild
+    if before.timed_out_until != after.timed_out_until:
+        if after.timed_out_until and after.timed_out_until > datetime.now(timezone.utc):
+            embed = discord.Embed(title="🔇 لوق تايم أوت", color=discord.Color.orange())
+            embed.add_field(name="العضو", value=f"{after.mention} (`{after.id}`)", inline=False)
+            embed.add_field(name="ينتهي", value=discord.utils.format_dt(after.timed_out_until, style="R"), inline=True)
+            await send_log(guild, "timeouts", embed)
+        elif before.timed_out_until:
+            embed = discord.Embed(title="🔊 لوق فك تايم أوت", color=discord.Color.green())
+            embed.add_field(name="العضو", value=f"{after.mention} (`{after.id}`)", inline=False)
+            await send_log(guild, "timeouts", embed)
+
+    if before.roles != after.roles:
+        added = [r.mention for r in after.roles if r not in before.roles]
+        removed = [r.mention for r in before.roles if r not in after.roles]
+        if added or removed:
+            embed = discord.Embed(title="🎭 تحديث رتب عضو", color=discord.Color.teal())
+            embed.add_field(name="العضو", value=f"{after.mention} (`{after.id}`)", inline=False)
+            if added:
+                embed.add_field(name="أُضيفت", value=", ".join(added), inline=True)
+            if removed:
+                embed.add_field(name="أُزيلت", value=", ".join(removed), inline=True)
+            await send_log(guild, "members", embed)
+
+
+@bot.event
+async def on_guild_channel_create(channel: discord.abc.GuildChannel):
+    embed = discord.Embed(title="📁 إنشاء روم", color=discord.Color.green())
+    embed.add_field(name="الاسم", value=f"{channel.mention} (`{channel.id}`)", inline=True)
+    embed.add_field(name="النوع", value=str(channel.type), inline=True)
+    await send_log(channel.guild, "channels", embed)
+
+
+@bot.event
+async def on_guild_channel_delete(channel: discord.abc.GuildChannel):
+    embed = discord.Embed(title="🗑️ حذف روم", color=discord.Color.dark_red())
+    embed.add_field(name="الاسم", value=f"`{channel.name}` (`{channel.id}`)", inline=True)
+    embed.add_field(name="النوع", value=str(channel.type), inline=True)
+    await send_log(channel.guild, "channels", embed)
+
+
+@bot.event
+async def on_guild_role_create(role: discord.Role):
+    embed = discord.Embed(title="🏷️ إنشاء رتبة", color=discord.Color.teal())
+    embed.add_field(name="الرتبة", value=f"{role.mention} (`{role.id}`)", inline=True)
+    await send_log(role.guild, "roles", embed)
+
+
+@bot.event
+async def on_guild_role_delete(role: discord.Role):
+    embed = discord.Embed(title="❌ حذف رتبة", color=discord.Color.dark_grey())
+    embed.add_field(name="الاسم", value=f"`{role.name}` (`{role.id}`)", inline=True)
+    await send_log(role.guild, "roles", embed)
+
+
+# ---------------- Prefix Moderation Commands ----------------
+
+@bot.command(name="قفل")
+async def lock_cmd(ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
+    if not has_staff_permission(ctx.author, "lock"):
+        return await mark_fail(ctx.message)
+    target = channel or ctx.channel
+    overwrite = target.overwrites_for(ctx.guild.default_role)
+    overwrite.send_messages = False
+    try:
+        await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Locked by {ctx.author}")
+        await mark_ok(ctx.message)
+    except discord.Forbidden:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="افتح")
+async def unlock_cmd(ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
+    if not has_staff_permission(ctx.author, "unlock"):
+        return await mark_fail(ctx.message)
+    target = channel or ctx.channel
+    overwrite = target.overwrites_for(ctx.guild.default_role)
+    overwrite.send_messages = None
+    try:
+        await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Unlocked by {ctx.author}")
+        await mark_ok(ctx.message)
+    except discord.Forbidden:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="لف")
+async def ban_cmd(ctx: commands.Context, target_or_reason: Optional[str] = None, *, reason: Optional[str] = None):
+    if not has_staff_permission(ctx.author, "ban"):
+        return await mark_fail(ctx.message)
+
+    is_reply = bool(ctx.message.reference and ctx.message.reference.message_id)
+    user_id = await resolve_user_id(ctx, None if is_reply else target_or_reason)
+    final_reason = (" ".join(p for p in [target_or_reason, reason] if p) if is_reply else reason) or f"Banned by {ctx.author}"
+
+    if not user_id:
+        return await mark_fail(ctx.message)
+
+    member = ctx.guild.get_member(user_id)
+    if member and member.top_role >= ctx.guild.me.top_role:
+        return await mark_fail(ctx.message)
+
+    try:
+        await ctx.guild.ban(discord.Object(id=user_id), reason=final_reason[:500], delete_message_days=7)
+        await mark_ok(ctx.message)
+    except discord.HTTPException:
+        await mark_fail(ctx.message)
+
+
+@bot.command(name="طرد")
+async def kick_cmd(ctx: commands.Context, target_or
