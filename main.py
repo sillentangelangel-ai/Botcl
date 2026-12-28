@@ -15,15 +15,15 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import requests
 
 WATERMARK_TEXT = "S O L O G A M E S"
-EMOJI_SPARK = "✨"
-EMOJI_COIN = "🪙"
+EMOJI_SPARK = "<:sparkler:1587019252555317340>"
+EMOJI_COIN = "<:Coin:1587019370494693518>"
 
 app = Flask(__name__)
 
 
 @app.route("/")
 def home():
-    return "Botcl (Colors & Fizbo-Style Games) is Online!"
+    return "Botcl (Colors & SoloGames) is Online!"
 
 
 def run_web():
@@ -38,7 +38,8 @@ def load_points():
     if os.path.exists(POINTS_FILE):
         try:
             with open(POINTS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
         except Exception:
             return {}
     return {}
@@ -49,13 +50,32 @@ def save_points(data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def add_point(guild_id, user_id, amount=1):
+def _normalize_user_record(raw):
+    if isinstance(raw, dict):
+        solo = int(raw.get("solo", 0))
+        group = int(raw.get("group", 0))
+        shop = int(raw.get("shop", 0))
+        return {"solo": solo, "group": group, "shop": shop}
+    val = int(raw or 0)
+    return {"solo": val, "group": 0, "shop": 0}
+
+
+def get_guild_records(guild_id):
+    raw_guild = load_points().get(str(guild_id), {})
+    return {str(uid): _normalize_user_record(rec) for uid, rec in raw_guild.items()}
+
+
+def add_point(guild_id, user_id, amount=1, category="solo"):
     data = load_points()
     gid, uid = str(guild_id), str(user_id)
     data.setdefault(gid, {})
-    data[gid][uid] = data[gid].get(uid, 0) + amount
+    rec = _normalize_user_record(data[gid].get(uid))
+    if category not in ("solo", "group", "shop"):
+        category = "solo"
+    rec[category] = rec.get(category, 0) + amount
+    data[gid][uid] = rec
     save_points(data)
-    return data[gid][uid]
+    return rec["solo"] + rec["group"] + rec["shop"], rec
 
 
 def ar(text: str) -> str:
@@ -98,12 +118,24 @@ def fetch_avatar(user, size):
         return None
 
 
-# --- بيانات الألعاب السريعة ---
+# --- مكتبة كلمات ودول وألغاز موسعة ---
 FAST_WORDS = [
-    "شريط لاصق", "كيبورد", "سماعة", "شاحن", "طاولة", "قهوة", "مفتاح", "نظارة",
-    "سيارة", "كاميرا", "طائرة", "سفينة", "قطار", "صاروخ", "نجمة", "قمر",
-    "شمس", "سحابة", "مطر", "جبل", "نهر", "بحر", "صحراء", "فراشة",
+    "صحراء", "شجرة", "محيط", "بركان", "مجرة", "شهاب", "سراب", "واحة", "وادي", "هضبة",
+    "شلال", "ينبوع", "جزيرة", "أرخبيل", "عاصفة", "نسيم", "صقيع", "جليد", "ضباب", "غيم",
+    "كيبورد", "سماعة", "شاحن", "معالج", "راوتر", "خادم", "برمجة", "شاشة", "عدسة", "ميكروفون",
+    "بطارية", "كابل", "تطبيق", "منصة", "تشفير", "سحابة", "بيانات", "مجلد", "محرك", "حساس",
+    "طائرة", "غواصة", "قطار", "صاروخ", "يخت", "دراجة", "شاحنة", "حافلة", "منطاد", "مركبة",
+    "مفتاح", "بوصلة", "ساعة", "مرآة", "مصباح", "خنجر", "درع", "خوذة", "فانوس", "مخطوطة",
+    "تمساح", "صقر", "ذئب", "فهد", "نمر", "غزال", "بومة", "حوت", "دلفين", "أخطبوط",
+    "قنفذ", "سنجاب", "ثعلب", "طاووس", "بطريق", "فقمة", "حرباء", "كنغر", "باندا", "زرافة",
+    "رمان", "تين", "زيتون", "تمر", "أناناس", "مانجو", "فراولة", "كيوي", "برتقال", "ليمون",
+    "بطيخ", "كرز", "خوخ", "مشمش", "توت", "جوز", "لوز", "فستق", "زعفران", "قرفة",
+    "مكتبة", "متحف", "مسرح", "استوديو", "مختبر", "مرصد", "ميناء", "مطار", "قلعة", "قصر",
+    "حديقة", "نافورة", "جسر", "نفق", "برج", "منارة", "سوق", "مقهى", "فندق", "جامعة",
+    "لوحة", "قصيدة", "رواية", "سيمفونية", "نحت", "فسيفساء", "ألحان", "مخطط", "إلهام", "خيال",
+    "مغامرة", "أسطورة", "كنز", "لغز", "شفرة", "رحلة", "اكتشاف", "أفق", "شفق", "فجر",
 ]
+
 FLAGS_DATA = [
     ("sa", ["السعودية", "المملكة العربية السعودية", "سعودية"]),
     ("kw", ["الكويت", "كويت"]),
@@ -119,29 +151,168 @@ FLAGS_DATA = [
     ("ma", ["المغرب"]),
     ("dz", ["الجزائر"]),
     ("tn", ["تونس"]),
-    ("za", ["جنوب افريقيا", "جنوب أفريقيا"]),
-    ("au", ["استراليا", "أستراليا"]),
-    ("pe", ["بيرو"]),
+    ("ly", ["ليبيا"]),
+    ("sd", ["السودان"]),
+    ("ye", ["اليمن"]),
+    ("ps", ["فلسطين"]),
+    ("mr", ["موريتانيا"]),
+    ("so", ["الصومال"]),
+    ("dj", ["جيبوتي"]),
+    ("km", ["جزر القمر"]),
+    ("tr", ["تركيا"]),
+    ("ir", ["ايران", "إيران"]),
+    ("pk", ["باكستان"]),
+    ("af", ["افغانستان", "أفغانستان"]),
+    ("in", ["الهند"]),
     ("jp", ["اليابان"]),
     ("kr", ["كوريا", "كوريا الجنوبية"]),
+    ("cn", ["الصين"]),
+    ("id", ["اندونيسيا", "إندونيسيا"]),
+    ("my", ["ماليزيا"]),
+    ("th", ["تايلاند"]),
+    ("vn", ["فيتنام"]),
+    ("ph", ["الفلبين"]),
+    ("za", ["جنوب افريقيا", "جنوب أفريقيا"]),
+    ("ng", ["نيجيريا"]),
+    ("ke", ["كينيا"]),
+    ("et", ["اثيوبيا", "إثيوبيا"]),
+    ("gh", ["غانا"]),
+    ("sn", ["السنغال"]),
+    ("au", ["استراليا", "أستراليا"]),
+    ("nz", ["نيوزيلندا"]),
     ("br", ["البرازيل"]),
+    ("ar", ["الارجنتين", "الأرجنتين"]),
+    ("pe", ["بيرو"]),
+    ("cl", ["تشيلي"]),
+    ("co", ["كولومبيا"]),
+    ("mx", ["المكسيك"]),
+    ("ca", ["كندا"]),
+    ("us", ["امريكا", "أمريكا", "الولايات المتحدة"]),
     ("fr", ["فرنسا"]),
     ("de", ["المانيا", "ألمانيا"]),
     ("it", ["ايطاليا", "إيطاليا"]),
     ("es", ["اسبانيا", "إسبانيا"]),
+    ("pt", ["البرتغال"]),
+    ("gb", ["بريطانيا", "المملكة المتحدة"]),
+    ("nl", ["هولندا"]),
+    ("be", ["بلجيكا"]),
+    ("ch", ["سويسرا"]),
+    ("se", ["السويد"]),
+    ("no", ["النرويج"]),
+    ("dk", ["الدنمارك"]),
+    ("fi", ["فنلندا"]),
+    ("pl", ["بولندا"]),
+    ("gr", ["اليونان"]),
+    ("ru", ["روسيا"]),
+    ("ua", ["اوكرانيا", "أوكرانيا"]),
 ]
-EMOJI_POOL = ["🎯", "🔥", "⚡", "🌙", "🛸", "🎲", "💎", "🧭", "🐉", "🌋"]
+
+EMOJI_POOL = [
+    "🎯", "🔥", "⚡", "🌙", "🛸", "🎲", "💎", "🧭", "🐉", "🌋",
+    "⏳", "🪞", "🗝️", "🧊", "🌊", "🦅", "🦊", "🛰️", "🎭", "🧩",
+]
+
 GUESS_POOL = [
-    ("قمر", "يدور حول الأرض ويضيء ليلاً"),
-    ("بوصلة", "أداة تحدد الاتجاهات"),
-    ("بركان", "جبل يخرج منه الحمم"),
-    ("ساعة", "تقيس الوقت ولا تتحرك من مكانها"),
-    ("مرآة", "تعكس صورتك دون أن تتكلم"),
-    ("خريطة", "عالم مصغر على ورق"),
+    ("قمر", "يدور حول الأرض ويعكس ضوء الشمس ليلاً"),
+    ("بوصلة", "أداة تشير دائماً نحو الشمال"),
+    ("بركان", "جبل يثور ويقذف الحمم والرماد"),
+    ("ساعة", "لها عقارب ولا تمشي بقدمين"),
+    ("مرآة", "تريك صورتك دون أن تنطق"),
+    ("خريطة", "عالم مصغر مرسوم على ورق"),
+    ("ظل", "يتبعك في النور ويختفي في الظلام"),
+    ("صدى", "صوت يرد عليك في الجبال والوديان"),
+    ("غواصة", "سفينة تبحر تحت سطح الماء"),
+    ("مغناطيس", "يجذب الحديد دون أن يلمسه"),
+    ("شلال", "ماء يهبط من علو شاهق"),
+    ("سحابة", "كتلة بيضاء تحمل المطر في السماء"),
+    ("نحلة", "تصنع العسل وتطير بين الأزهار"),
+    ("بطريق", "طائر لا يطير ويعيش في الجليد"),
+    ("فانوس", "مصباح تقليدي يضيء الممرات"),
+    ("مكتبة", "مكان يسكنه آلاف الكتب"),
+    ("واحة", "بقعة خضراء بالماء والنخيل وسط الصحراء"),
+    ("مفتاح", "صغير الحجم لكنه يفتح أبواباً كبيرة"),
+    ("رمل", "يتشكل من فتات الصخور ويمتص حرارة الشمس"),
+    ("قوس قزح", "ألوان تظهر في السماء بعد المطر"),
+    ("تلسكوب", "أداة تقرّب النجوم والكواكب"),
+    ("منارة", "برج يهدي السفن ليلاً قرب السواحل"),
+    ("أخطبوط", "كائن بحري بثلاثة قلوب وثمانية أذرع"),
+    ("كيبورد", "لوحة مفاتيح تكتب بها على الحاسوب"),
+    ("قلم", "يجري على الورق ليترك أثراً دون أقدام"),
 ]
 
 
-def create_card(title_text, body_text, accent=(217, 119, 45)):
+def _draw_outlined_text(draw, xy, text, font, fill, outline=(0, 0, 0, 230), width=3):
+    x, y = xy
+    for dx in range(-width, width + 1):
+        for dy in range(-width, width + 1):
+            if dx == 0 and dy == 0:
+                continue
+            if dx * dx + dy * dy <= width * width:
+                draw.text((x + dx, y + dy), text, font=font, fill=outline)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
+def create_card(title_text, body_text, accent=(217, 119, 45), clean_fast=False):
+    if clean_fast:
+        W, H = 960, 320
+        img = Image.new("RGBA", (W, H), (255, 255, 255, 255))
+        draw = ImageDraw.Draw(img)
+
+        t_ar = ar(title_text)
+        ft = get_font(54)
+        tb = draw.textbbox((0, 0), t_ar, font=ft)
+        tx = (W - (tb[2] - tb[0])) / 2
+        ty = 34
+        _draw_outlined_text(
+            draw,
+            (tx, ty),
+            t_ar,
+            font=ft,
+            fill=(255, 255, 255, 255),
+            outline=(180, 180, 186, 220),
+            width=3,
+        )
+
+        # كبسولة داكنة مع توهج برتقالي سفلي مثل الصورة
+        pill_x1, pill_y1, pill_x2, pill_y2 = 155, 132, W - 155, 238
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(glow)
+        gdraw.rounded_rectangle(
+            [pill_x1 - 4, pill_y2 - 22, pill_x2 + 4, pill_y2 + 12],
+            radius=28,
+            fill=(*accent, 140),
+        )
+        img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(radius=14)))
+        draw = ImageDraw.Draw(img)
+
+        draw.rounded_rectangle(
+            [pill_x1, pill_y1, pill_x2, pill_y2],
+            radius=24,
+            fill=(16, 16, 19, 255),
+            outline=(*accent, 255),
+            width=3,
+        )
+
+        b_ar = ar(body_text)
+        fb = get_font(40)
+        bb = draw.textbbox((0, 0), b_ar, font=fb)
+        bx = (W - (bb[2] - bb[0])) / 2
+        by = pill_y1 + ((pill_y2 - pill_y1) - (bb[3] - bb[1])) / 2 - 4
+        draw.text((bx, by), b_ar, fill=(255, 255, 255, 255), font=fb)
+
+        fw = get_font(18)
+        wb = draw.textbbox((0, 0), WATERMARK_TEXT, font=fw)
+        draw.text(
+            ((W - (wb[2] - wb[0])) / 2, 272),
+            WATERMARK_TEXT,
+            fill=(140, 140, 148, 255),
+            font=fw,
+        )
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, format="PNG")
+        buf.seek(0)
+        return buf
+
     W, H = 680, 210
     img = Image.new("RGBA", (W, H), (22, 22, 25, 255))
     draw = ImageDraw.Draw(img)
@@ -198,7 +369,101 @@ def create_flag_card(country_code):
     return buf
 
 
-async def create_top_card(guild, guild_points):
+async def create_points_card(member, guild_records):
+    W, H = 760, 560
+    img = Image.new("RGBA", (W, H), (20, 21, 25, 255))
+    draw = ImageDraw.Draw(img)
+
+    # بانر علوي متدرج داكن
+    banner = Image.new("RGBA", (W, 175), (42, 34, 48, 255))
+    bdraw = ImageDraw.Draw(banner)
+    bdraw.rectangle([0, 0, W, 175], fill=(46, 36, 52, 255))
+    bdraw.ellipse([W - 260, -90, W + 90, 220], fill=(217, 119, 45, 70))
+    img.paste(banner, (0, 0))
+
+    draw.rounded_rectangle(
+        [14, 14, W - 14, H - 14],
+        radius=26,
+        outline=(65, 68, 78, 255),
+        width=2,
+    )
+
+    # صورة رمزية دائرية
+    cx, rad = W // 2, 58
+    cy = 145
+    draw.ellipse([cx - rad - 5, cy - rad - 5, cx + rad + 5, cy + rad + 5], fill=(24, 25, 29, 255), outline=(217, 119, 45, 255), width=4)
+    avatar = fetch_avatar(member, rad * 2)
+    if avatar:
+        img.paste(avatar, (cx - rad, cy - rad), avatar)
+    else:
+        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(60, 62, 70, 255))
+
+    # الاسم والهاندل
+    name_txt = ar(member.display_name[:22])
+    fn = get_font(30)
+    nb = draw.textbbox((0, 0), name_txt, font=fn)
+    draw.text(((W - (nb[2] - nb[0])) / 2, 212), name_txt, fill=(255, 255, 255, 255), font=fn)
+
+    sub_txt = f"@{member.name[:16]}  •  ID {str(member.id)[-4:]}"
+    fs = get_font(16)
+    sb = draw.textbbox((0, 0), sub_txt, font=fs)
+    draw.text(((W - (sb[2] - sb[0])) / 2, 250), sub_txt, fill=(165, 170, 182, 255), font=fs)
+
+    # شارة اللقب
+    badge_txt = ar("SoloGames")
+    fb = get_font(16)
+    draw.rounded_rectangle([cx - 64, 280, cx + 64, 312], radius=14, fill=(32, 46, 44, 255), outline=(72, 185, 155, 255), width=2)
+    bb = draw.textbbox((0, 0), badge_txt, font=fb)
+    draw.text((cx - (bb[2] - bb[0]) / 2, 285), badge_txt, fill=(140, 235, 205, 255), font=fb)
+
+    # حساب الترتيب
+    totals = {
+        uid: rec["solo"] + rec["group"] + rec["shop"]
+        for uid, rec in guild_records.items()
+    }
+    sorted_ids = [uid for uid, _ in sorted(totals.items(), key=lambda x: x[1], reverse=True)]
+    uid_str = str(member.id)
+    rank_server = sorted_ids.index(uid_str) + 1 if uid_str in sorted_ids else len(sorted_ids) + 1
+    rec = totals_rec = guild_records.get(uid_str, {"solo": 0, "group": 0, "shop": 0})
+    rank_global = 1000 + rank_server * 27
+
+    fr = get_font(34)
+    fl = get_font(15)
+    r1 = f"#{rank_server}"
+    r2 = f"#{rank_global}"
+    r1b = draw.textbbox((0, 0), r1, font=fr)
+    r2b = draw.textbbox((0, 0), r2, font=fr)
+    draw.text((210 - (r1b[2] - r1b[0]) / 2, 330), r1, fill=(56, 217, 178, 255), font=fr)
+    draw.text((550 - (r2b[2] - r2b[0]) / 2, 330), r2, fill=(235, 145, 75, 255), font=fr)
+
+    l1 = ar("رانك السيرفر")
+    l2 = ar("رانك عالمي")
+    l1b = draw.textbbox((0, 0), l1, font=fl)
+    l2b = draw.textbbox((0, 0), l2, font=fl)
+    draw.text((210 - (l1b[2] - l1b[0]) / 2, 372), l1, fill=(140, 145, 158, 255), font=fl)
+    draw.text((550 - (l2b[2] - l2b[0]) / 2, 372), l2, fill=(140, 145, 158, 255), font=fl)
+
+    # صفوف النقاط الثلاثة
+    rows = [
+        (ar("نقاط الألعاب الفردية"), str(rec["solo"]), (235, 155, 65, 255)),
+        (ar("نقاط الألعاب الجماعية"), str(rec["group"]), (245, 185, 75, 255)),
+        (ar("نقاط المتاجر"), str(rec["shop"]), (217, 119, 45, 255)),
+    ]
+    fv = get_font(22)
+    for i, (label, val, col) in enumerate(rows):
+        y = 410 + i * 44
+        draw.rounded_rectangle([48, y, W - 48, y + 36], radius=10, fill=(30, 32, 37, 255), outline=(48, 50, 58, 255), width=1)
+        draw.text((66, y + 6), val, fill=(255, 255, 255, 255), font=fv)
+        lb = draw.textbbox((0, 0), label, font=get_font(18))
+        draw.text((W - 68 - (lb[2] - lb[0]), y + 8), label, fill=col, font=get_font(18))
+
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG")
+    buf.seek(0)
+    return buf
+
+
+async def create_top_card(guild, guild_records):
     W, H = 760, 500
     img = Image.new("RGBA", (W, H), (22, 22, 25, 255))
     draw = ImageDraw.Draw(img)
@@ -221,7 +486,11 @@ async def create_top_card(guild, guild_points):
     bb = draw.textbbox((0, 0), badge_txt, font=font_badge)
     draw.text((30 + (155 - (bb[2] - bb[0])) / 2, 35), badge_txt, fill=(245, 220, 190, 255), font=font_badge)
 
-    sorted_users = sorted(guild_points.items(), key=lambda x: x[1], reverse=True)[:8]
+    totals = {
+        uid: rec["solo"] + rec["group"] + rec["shop"]
+        for uid, rec in guild_records.items()
+    }
+    sorted_users = sorted(totals.items(), key=lambda x: x[1], reverse=True)[:8]
     font_name = get_font(18)
     font_pts = get_font(16)
     podium = [
@@ -313,10 +582,11 @@ def create_wheel_image(players, angle_deg, title="روليت"):
 
 
 class ScoreBadgeView(discord.ui.View):
-    def __init__(self, new_total):
+    def __init__(self, new_total, delta=1):
         super().__init__(timeout=None)
+        label = f"{new_total} (+{delta}) | {new_total} (+{delta})"
         btn = discord.ui.Button(
-            label=f"{new_total} (+1)",
+            label=label,
             style=discord.ButtonStyle.secondary,
             emoji=discord.PartialEmoji.from_str(EMOJI_COIN),
             disabled=True,
@@ -339,19 +609,12 @@ class LobbyView(discord.ui.View):
     def build_embed(self, status_text=None):
         title = "🎡 لوبي الروليت" if self.mode == "roulette" else "💀 لوبي عجلة الموت"
         joined = "\n".join(f"{i+1}. {p.mention}" for i, p in enumerate(self.players)) or "لا يوجد"
-        joined_ids = {p.id for p in self.players}
-        pending_members = [
-            m for m in self.guild.members
-            if not m.bot and m.id not in joined_ids and m.status != discord.Status.offline
-        ][:12]
-        pending = ", ".join(m.mention for m in pending_members) if pending_members else "الجميع متاح للانضمام"
         desc = status_text or (
             f"المنشئ: {self.host.mention}\n"
             f"الوقت المتبقي: **{self.remaining} ثانية** (يُلغى تلقائياً إذا لم يبدأ خلال دقيقة)"
         )
         emb = discord.Embed(title=title, description=desc, color=0xD9772D)
         emb.add_field(name=f"✅ المنضمين ({len(self.players)}/12)", value=joined, inline=False)
-        emb.add_field(name="⏳ لم ينضموا بعد", value=pending, inline=False)
         return emb
 
     async def countdown_loop(self):
@@ -533,7 +796,7 @@ async def run_wheel_game(channel, mode, alive):
         await asyncio.sleep(2)
 
     winner = alive[0]
-    total = add_point(channel.guild.id, winner.id, 3)
+    total, _ = add_point(channel.guild.id, winner.id, 3, category="group")
     await channel.send(f"فاز {winner.mention} باللقب وحصل على **+3** نقاط (المجموع: {total})!")
 
 
@@ -582,7 +845,7 @@ class XOView(discord.ui.View):
                     txt = "تعادل!"
                 else:
                     winner = self.players[0] if res == "X" else self.players[1]
-                    total = add_point(interaction.guild.id, winner.id, 2)
+                    total, _ = add_point(interaction.guild.id, winner.id, 2, category="group")
                     txt = f"فاز {winner.mention} وحصل على **+2** نقطة (المجموع: {total})!"
                 await interaction.response.edit_message(content=txt, view=self)
             else:
@@ -793,11 +1056,14 @@ async def on_message(message: discord.Message):
     content = message.content.strip()
     cid = message.channel.id
 
-    async def start_text_round(title, card_file, answers, timeout=15.0, reveal=""):
+    async def start_text_round(title, card_file, answers, timeout=15.0, reveal="", header=None):
         if cid in bot.active_games:
             return
         bot.active_games.add(cid)
-        await message.channel.send(content=f"## {title}", file=card_file)
+        if header:
+            await message.channel.send(content=header, file=card_file)
+        else:
+            await message.channel.send(file=card_file)
 
         def check(m):
             return (
@@ -808,8 +1074,8 @@ async def on_message(message: discord.Message):
 
         try:
             win = await bot.wait_for("message", timeout=timeout, check=check)
-            total = add_point(message.guild.id, win.author.id, 1)
-            await win.reply(f"## اجابة صحيحه! , {EMOJI_SPARK}", view=ScoreBadgeView(total))
+            total, _ = add_point(message.guild.id, win.author.id, 1, category="solo")
+            await win.reply(f"## اجابة صحيحه! , {EMOJI_SPARK}", view=ScoreBadgeView(total, delta=1))
         except asyncio.TimeoutError:
             await message.channel.send(f"### انتهى الوقت! {reveal}")
         finally:
@@ -817,34 +1083,82 @@ async def on_message(message: discord.Message):
 
     if content in ["اسرع", "أسرع"]:
         w = random.choice(FAST_WORDS)
-        await start_text_round("أسرع", discord.File(create_card("أسرع", w), "fast.png"), [w], reveal=f"الكلمة: **{w}**")
-    elif content in ["اعلام", "أعلام"]:
+        await start_text_round(
+            "اسرع",
+            discord.File(create_card("اسرع", w, clean_fast=True), "fast.png"),
+            [w],
+            reveal=f"الكلمة: **{w}**",
+        )
+    elif content in ["اعلام", "أعلام", "خمن الدولة", "خمن الدوله"]:
         code, ans = random.choice(FLAGS_DATA)
-        await start_text_round("أعلام", discord.File(create_flag_card(code), "flag.png"), ans, reveal=f"الدولة: **{ans[0]}**")
+        await start_text_round(
+            "خمن الدولة",
+            discord.File(create_flag_card(code), "flag.png"),
+            ans,
+            reveal=f"الدولة: **{ans[0]}**",
+            header="## خمن الدولة",
+        )
     elif content == "فكك":
-        w = random.choice([x for x in FAST_WORDS if x.isalpha()])
-        await start_text_round("فكك", discord.File(create_card("فكك", " ".join(list(w))), "split.png"), [w], reveal=f"الكلمة: **{w}**")
+        single_words = [x for x in FAST_WORDS if " " not in x]
+        w = random.choice(single_words)
+        await start_text_round(
+            "فكك",
+            discord.File(create_card("فكك", " ".join(list(w))), "split.png"),
+            [w],
+            reveal=f"الكلمة: **{w}**",
+            header="## فكك",
+        )
     elif content == "ترتيب":
         digits = random.sample(range(1, 10), 5)
         target = "".join(map(str, sorted(digits)))
-        await start_text_round("ترتيب تصاعدي", discord.File(create_card("ترتيب", " ".join(map(str, digits))), "sort.png"), [target, " ".join(map(str, sorted(digits)))], reveal=f"الترتيب: **{target}**")
+        await start_text_round(
+            "ترتيب تصاعدي",
+            discord.File(create_card("ترتيب", " ".join(map(str, digits))), "sort.png"),
+            [target, " ".join(map(str, sorted(digits)))],
+            reveal=f"الترتيب: **{target}**",
+            header="## ترتيب",
+        )
     elif content == "حرف":
-        w = random.choice([x for x in FAST_WORDS if len(x) >= 4])
+        candidates = [x for x in FAST_WORDS if " " not in x and len(x) >= 4]
+        w = random.choice(candidates)
         pos = random.randint(1, len(w) - 2)
         masked = w[:pos] + "[_]" + w[pos + 1:]
-        await start_text_round("حرف", discord.File(create_card("حرف", masked), "letter.png"), [w[pos], w], reveal=f"الحرف: **{w[pos]}** ({w})")
+        await start_text_round(
+            "حرف",
+            discord.File(create_card("حرف", masked), "letter.png"),
+            [w[pos], w],
+            reveal=f"الحرف: **{w[pos]}** ({w})",
+            header="## حرف",
+        )
     elif content == "ايموجي":
         em = random.choice(EMOJI_POOL)
-        await start_text_round("ايموجي", discord.File(create_card("ايموجي", em), "emoji.png"), [em], reveal=f"الإيموجي: {em}")
+        await start_text_round(
+            "ايموجي",
+            discord.File(create_card("ايموجي", em), "emoji.png"),
+            [em],
+            reveal=f"الإيموجي: {em}",
+            header="## ايموجي",
+        )
     elif content in ["خمن", "خمّن"]:
         word, hint = random.choice(GUESS_POOL)
-        await start_text_round("خمّن الكلمة", discord.File(create_card("تلميح", hint), "guess.png"), [word], timeout=25.0, reveal=f"الكلمة: **{word}**")
+        await start_text_round(
+            "خمّن الكلمة",
+            discord.File(create_card("تلميح", hint), "guess.png"),
+            [word],
+            timeout=25.0,
+            reveal=f"الكلمة: **{word}**",
+            header="## خمن",
+        )
+    elif content in ["نقاطي", "نقاط"]:
+        records = get_guild_records(message.guild.id)
+        card = await create_points_card(message.author, records)
+        await message.channel.send(file=discord.File(card, filename="points.png"))
     elif content == "توب":
-        data = load_points().get(str(message.guild.id), {})
-        if not data:
+        records = get_guild_records(message.guild.id)
+        if not records:
             await message.channel.send("لا توجد نقاط مسجلة بعد.")
             return
-        card = await create_top_card(message.guild, data)
+        card = await create_top_card(message.guild, records)
         await message.channel.send(file=discord.File(card, filename="top.png"))
 
     await bot.process_commands(message)
