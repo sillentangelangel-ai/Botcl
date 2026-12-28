@@ -935,4 +935,4 @@ def generate_palette_image():
     for idx, (_, hc) in enumerate(COLORS):
         cx, cy = 65 + (idx % 10) * 85, 65 + (idx // 10) * 100
         rgb = hex_to_rgb(hc)
-        gdraw.ellipse([cx - 33, cy - 33, cx + 33, cy + 33], fill=(rgb[0], rgb
+        gdraw.ellipse([cx - 33, cy - 33, cx + 33, cy + 33], fill=(rgb[0], rgb[1], rgb[2], 180))
