@@ -350,4 +350,4 @@ def create_card(title_text, body_text, accent=(217, 119, 45), clean_fast=False):
         _draw_outlined_text(draw, (tx, 34), t_ar, font=ft, fill=(255, 255, 255, 255), outline=(18, 18, 22, 235), width=4)
 
         pill_x1, pill_y1, pill_x2, pill_y2 = 155, 132, W - 155, 238
-        glow = Image.new("RGBA", (W, H), (0, 0
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
